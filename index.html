@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Avni Audio Admin Panel</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.4/babel.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+    *{font-family:'Inter',sans-serif;box-sizing:border-box;}
+    body{background:#0f172a;color:white;margin:0;}
+    .pulse{animation:pulse 2s infinite;}
+    @keyframes pulse{0%,100%{opacity:1;}50%{opacity:.4;}}
+    .wave-bar{display:inline-block;width:4px;border-radius:4px;background:#22c55e;animation:wave 1.2s ease-in-out infinite;}
+    .wave-bar:nth-child(2){animation-delay:.1s;}.wave-bar:nth-child(3){animation-delay:.2s;}
+    .wave-bar:nth-child(4){animation-delay:.3s;}.wave-bar:nth-child(5){animation-delay:.4s;}
+    @keyframes wave{0%,100%{height:8px;}50%{height:28px;}}
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+
+// ── CONFIG ────────────────────────────────────────────────────────────────────
+const SERVER = 'https://avni-backend.onrender.com';
+const API    = SERVER;
+const WS     = 'wss://avni-backend.onrender.com';
+const TOKEN_KEY = 'avni_token';
+
+function WaveIcon(){
+  return <div style={{display:'flex',alignItems:'flex-end',gap:'3px',height:'32px'}}>
+    {[1,2,3,4,5].map(i=><span key={i} className="wave-bar"/>)}
+  </div>;
+}
+
+// ── LOGIN ─────────────────────────────────────────────────────────────────────
+function LoginPage({onLogin}){
+  const [pw,setPw]=React.useState('');
+  const [err,setErr]=React.useState('');
+  const [busy,setBusy]=React.useState(false);
+
+  const submit=async e=>{
+    e.preventDefault();setBusy(true);setErr('');
+    try{
+      const r=await fetch(`${API}/admin/login`,{
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({password:pw})
+      });
+      const d=await r.json();
+      if(d.token) onLogin(d.token);
+      else setErr('Wrong password');
+    }catch{
+      setErr('Server se connect nahi hua — check karo render.com pe service chal rahi hai');
+    }
+    setBusy(false);
+  };
+
+  return(
+    <div style={{minHeight:'100vh',display:'flex',alignItems:'center',justifyContent:'center',padding:'16px'}}>
+      <div style={{background:'#1e293b',border:'1px solid #334155',borderRadius:'20px',padding:'48px',width:'100%',maxWidth:'400px'}}>
+        <div style={{textAlign:'center',marginBottom:'32px'}}>
+          <div style={{width:'64px',height:'64px',borderRadius:'16px',
+            background:'linear-gradient(135deg,#e94560,#c2185b)',
+            display:'flex',alignItems:'center',justifyContent:'center',margin:'0 auto 12px'}}>
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="white">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2H3v2a9 9 0 0 0 8 8.94V23h2v-2.06A9 9 0 0 0 21 12v-2z"/>
+            </svg>
+          </div>
+          <h1 style={{margin:0,fontSize:'22px',fontWeight:'700'}}>Avni Admin Panel</h1>
+          <p style={{margin:'4px 0 0',color:'#64748b',fontSize:'13px'}}>Audio Control System</p>
+          <p style={{margin:'8px 0 0',color:'#334155',fontSize:'11px',fontFamily:'monospace'}}>
+            {SERVER}
+          </p>
+        </div>
+        <form onSubmit={submit}>
+          <input type="password" value={pw} onChange={e=>setPw(e.target.value)}
+            placeholder="Admin password" required
+            style={{width:'100%',padding:'13px 16px',borderRadius:'10px',
+              background:'#0f172a',border:'1px solid #334155',color:'white',
+              fontSize:'15px',outline:'none',marginBottom:'14px'}}/>
+          {err&&<div style={{background:'rgba(239,68,68,.1)',border:'1px solid rgba(239,68,68,.3)',
+            borderRadius:'8px',padding:'10px',color:'#f87171',fontSize:'13px',
+            marginBottom:'14px'}}>{err}</div>}
+          <button type="submit" disabled={busy}
+            style={{width:'100%',padding:'13px',borderRadius:'10px',
+              background:'linear-gradient(135deg,#e94560,#c2185b)',
+              color:'white',fontWeight:'600',fontSize:'15px',border:'none',cursor:'pointer'}}>
+            {busy?'Connecting...':'LOGIN'}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// ── DASHBOARD ─────────────────────────────────────────────────────────────────
+function Dashboard({token,onLogout}){
+  const [devices,setDevices]=React.useState([]);
+  const [active,setActive]=React.useState(null);
+  const [log,setLog]=React.useState('Select a device to listen');
+  const [cmdLoading,setCmdLoading]=React.useState({});
+  const wsRef=React.useRef(null);
+  const ctxRef=React.useRef(null);
+  const nextT=React.useRef(0);
+
+  React.useEffect(()=>{
+    const load=async()=>{
+      try{
+        const r=await fetch(`${API}/devices`,{headers:{'Authorization':`Bearer ${token}`}});
+        const d=await r.json();
+        setDevices(Array.isArray(d)?d:[]);
+      }catch{}
+    };
+    load();
+    const id=setInterval(load,4000);
+    return()=>clearInterval(id);
+  },[]);
+
+  const sendCommand=async(deviceId,cmd)=>{
+    setCmdLoading(p=>({...p,[deviceId+cmd]:true}));
+    try{
+      const r=await fetch(`${API}/command/${deviceId}`,{
+        method:'POST',
+        headers:{'Content-Type':'application/json','Authorization':`Bearer ${token}`},
+        body:JSON.stringify({command:cmd})
+      });
+      const d=await r.json();
+      if(d.status==='ok') setLog(`✅ ${cmd} sent to phone`);
+      else setLog(`❌ ${d.error||'Failed — phone connected hai?'}`);
+    }catch(e){
+      setLog('❌ Server error: '+e.message);
+    }
+    setCmdLoading(p=>({...p,[deviceId+cmd]:false}));
+  };
+
+  const stopListen=()=>{
+    wsRef.current?.close();wsRef.current=null;
+    ctxRef.current?.close();ctxRef.current=null;
+    setActive(null);
+  };
+
+  const listen=async(dev)=>{
+    if(active?.device_id===dev.device_id){stopListen();return;}
+    stopListen();
+    setActive(dev);
+    setLog('Connecting audio stream...');
+
+    const ctx=new(window.AudioContext||window.webkitAudioContext)();
+    ctxRef.current=ctx;
+    await ctx.resume();
+
+    const wsUrl=`${WS}/ws/listen/${dev.device_id}`;
+    const ws=new WebSocket(wsUrl);
+    ws.binaryType='arraybuffer';
+    wsRef.current=ws;
+    nextT.current=0;
+
+    ws.onopen=()=>{
+      nextT.current=ctx.currentTime+0.1;
+      setLog('🎧 Connected — Start Mic press karo phir audio ayega');
+    };
+
+    ws.onmessage=(ev)=>{
+      try{
+        if(!ev.data||ev.data.byteLength<10)return;
+        if(ctx.state==='suspended')ctx.resume();
+
+        const pcm=new Int16Array(ev.data);
+        const f32=new Float32Array(pcm.length);
+        for(let i=0;i<pcm.length;i++) f32[i]=pcm[i]/32768;
+
+        const inR=16000,outR=ctx.sampleRate;
+        let s=f32;
+        if(inR!==outR){
+          const ratio=outR/inR;
+          const out=new Float32Array(Math.ceil(f32.length*ratio));
+          for(let i=0;i<out.length;i++){
+            const x=i/ratio,lo=Math.floor(x),hi=Math.min(lo+1,f32.length-1);
+            out[i]=f32[lo]*(1-(x-lo))+f32[hi]*(x-lo);
+          }
+          s=out;
+        }
+
+        const buf=ctx.createBuffer(1,s.length,outR);
+        buf.getChannelData(0).set(s);
+        const src=ctx.createBufferSource();
+        src.buffer=buf;src.connect(ctx.destination);
+        const now=ctx.currentTime;
+        if(nextT.current<now+0.02) nextT.current=now+0.06;
+        src.start(nextT.current);
+        nextT.current+=buf.duration;
+        setLog(`✅ Audio flowing — ${pcm.length} samples`);
+      }catch(e){setLog('Decode error: '+e.message);}
+    };
+    ws.onerror=()=>setLog('❌ WebSocket error — check console');
+    ws.onclose=()=>setLog('WebSocket closed');
+  };
+
+  const timeSince=iso=>{
+    const m=Math.floor((Date.now()-new Date(iso))/60000);
+    return m<1?'Just now':m<60?`${m}m ago`:`${Math.floor(m/60)}h ago`;
+  };
+
+  return(
+    <div style={{minHeight:'100vh',background:'#0f172a'}}>
+      {/* Header */}
+      <div style={{background:'#1e293b',borderBottom:'1px solid #1e2d3d',padding:'0 24px'}}>
+        <div style={{maxWidth:'900px',margin:'0 auto',display:'flex',
+          alignItems:'center',justifyContent:'space-between',height:'60px'}}>
+          <div style={{display:'flex',alignItems:'center',gap:'10px'}}>
+            <div style={{width:'32px',height:'32px',borderRadius:'8px',
+              background:'linear-gradient(135deg,#e94560,#c2185b)',
+              display:'flex',alignItems:'center',justifyContent:'center'}}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2H3v2a9 9 0 0 0 8 8.94V23h2v-2.06A9 9 0 0 0 21 12v-2z"/>
+              </svg>
+            </div>
+            <div>
+              <span style={{fontWeight:'700',fontSize:'15px'}}>Avni Admin Panel</span>
+              <p style={{margin:0,fontSize:'10px',color:'#475569',fontFamily:'monospace'}}>
+                avni-backend.onrender.com
+              </p>
+            </div>
+          </div>
+          <div style={{display:'flex',alignItems:'center',gap:'12px'}}>
+            <span style={{background:'rgba(34,197,94,.1)',border:'1px solid rgba(34,197,94,.2)',
+              borderRadius:'20px',padding:'3px 10px',color:'#4ade80',fontSize:'12px'}}>
+              {devices.filter(d=>d.streaming).length} Live
+            </span>
+            <button onClick={onLogout}
+              style={{background:'rgba(239,68,68,.1)',border:'1px solid rgba(239,68,68,.2)',
+                borderRadius:'7px',padding:'5px 12px',color:'#f87171',
+                fontSize:'12px',cursor:'pointer'}}>
+              Logout
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div style={{maxWidth:'900px',margin:'0 auto',padding:'28px 24px'}}>
+        <h2 style={{margin:'0 0 4px',fontSize:'18px',fontWeight:'600'}}>Connected Devices</h2>
+        <p style={{margin:'0 0 20px',color:'#64748b',fontSize:'13px'}}>
+          Kisi bhi network se mic control karo 🌐
+        </p>
+
+        {/* Status log */}
+        <div style={{marginBottom:'20px',padding:'10px 14px',background:'#0f172a',
+          border:'1px solid #1e293b',borderRadius:'8px',
+          fontFamily:'monospace',fontSize:'12px',color:'#94a3b8'}}>
+          🎧 {log}
+        </div>
+
+        {devices.length===0?(
+          <div style={{textAlign:'center',padding:'60px',background:'#1e293b',
+            borderRadius:'14px',border:'1px dashed #334155'}}>
+            <p style={{color:'#64748b',margin:'0 0 8px'}}>No devices connected</p>
+            <p style={{color:'#475569',fontSize:'12px',margin:0}}>
+              Phone pe Avni app kholo — automatically connect ho jaayega
+            </p>
+          </div>
+        ):(
+          <div style={{display:'flex',flexDirection:'column',gap:'16px'}}>
+            {devices.map(dev=>(
+              <div key={dev.device_id} style={{
+                background:'#1e293b',
+                border:`1px solid ${active?.device_id===dev.device_id?'#22c55e':'#334155'}`,
+                borderRadius:'16px',padding:'20px',
+                boxShadow:active?.device_id===dev.device_id?'0 0 20px rgba(34,197,94,.1)':'none'
+              }}>
+                {/* Device info */}
+                <div style={{display:'flex',alignItems:'center',
+                  justifyContent:'space-between',marginBottom:'16px'}}>
+                  <div style={{display:'flex',alignItems:'center',gap:'12px'}}>
+                    <div style={{width:'44px',height:'44px',borderRadius:'10px',
+                      background:'rgba(51,65,85,.5)',display:'flex',
+                      alignItems:'center',justifyContent:'center',
+                      border:'1px solid #334155'}}>
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="#64748b">
+                        <rect x="5" y="2" width="14" height="20" rx="2"/>
+                      </svg>
+                    </div>
+                    <div>
+                      <p style={{margin:0,fontWeight:'600',fontSize:'15px'}}>
+                        {dev.friendly_name}
+                      </p>
+                      <p style={{margin:'2px 0 0',fontSize:'12px',color:'#64748b'}}>
+                        {dev.device_name}
+                      </p>
+                    </div>
+                  </div>
+                  <div style={{textAlign:'right'}}>
+                    <div style={{display:'inline-flex',alignItems:'center',gap:'5px',
+                      background:dev.streaming?'rgba(34,197,94,.1)':'rgba(100,116,139,.1)',
+                      border:`1px solid ${dev.streaming?'rgba(34,197,94,.3)':'#334155'}`,
+                      borderRadius:'20px',padding:'3px 9px'}}>
+                      <span style={{width:'5px',height:'5px',borderRadius:'50%',
+                        background:dev.streaming?'#22c55e':'#475569',display:'inline-block'}}
+                        className={dev.streaming?'pulse':''}/>
+                      <span style={{fontSize:'11px',
+                        color:dev.streaming?'#22c55e':'#475569',fontWeight:'500'}}>
+                        {dev.streaming?'MIC LIVE':'IDLE'}
+                      </span>
+                    </div>
+                    <p style={{margin:'5px 0 0',fontSize:'11px',color:'#475569'}}>
+                      {timeSince(dev.last_seen)}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Mic control */}
+                <div style={{display:'flex',gap:'10px',marginBottom:'10px'}}>
+                  <button
+                    onClick={()=>sendCommand(dev.device_id,'START_MIC')}
+                    disabled={!!cmdLoading[dev.device_id+'START_MIC']}
+                    style={{flex:1,padding:'12px',borderRadius:'10px',border:'none',
+                      cursor:'pointer',
+                      background:'linear-gradient(135deg,#16a34a,#15803d)',
+                      color:'white',fontWeight:'600',fontSize:'14px',
+                      opacity:cmdLoading[dev.device_id+'START_MIC']?.5:1}}>
+                    🎙️ {cmdLoading[dev.device_id+'START_MIC']?'Sending...':'Start Mic'}
+                  </button>
+                  <button
+                    onClick={()=>sendCommand(dev.device_id,'STOP_MIC')}
+                    disabled={!!cmdLoading[dev.device_id+'STOP_MIC']}
+                    style={{flex:1,padding:'12px',borderRadius:'10px',border:'none',
+                      cursor:'pointer',
+                      background:'linear-gradient(135deg,#dc2626,#b91c1c)',
+                      color:'white',fontWeight:'600',fontSize:'14px',
+                      opacity:cmdLoading[dev.device_id+'STOP_MIC']?.5:1}}>
+                    ⏹️ {cmdLoading[dev.device_id+'STOP_MIC']?'Sending...':'Stop Mic'}
+                  </button>
+                </div>
+
+                {/* Listen */}
+                <button onClick={()=>listen(dev)}
+                  style={{width:'100%',padding:'10px',borderRadius:'10px',cursor:'pointer',
+                    background:active?.device_id===dev.device_id
+                      ?'rgba(34,197,94,.15)':'rgba(51,65,85,.4)',
+                    color:active?.device_id===dev.device_id?'#4ade80':'#94a3b8',
+                    fontWeight:'500',fontSize:'13px',
+                    border:`1px solid ${active?.device_id===dev.device_id
+                      ?'rgba(34,197,94,.3)':'#334155'}`}}>
+                  {active?.device_id===dev.device_id?(
+                    <span style={{display:'flex',alignItems:'center',
+                      justifyContent:'center',gap:'8px'}}>
+                      <span style={{display:'inline-flex',gap:'2px',
+                        alignItems:'flex-end',height:'16px'}}>
+                        {[1,2,3].map(i=>(
+                          <span key={i} className="wave-bar" style={{height:'8px'}}/>
+                        ))}
+                      </span>
+                      Listening... (click to stop)
+                    </span>
+                  ):'🔊 Listen Live Audio'}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function App(){
+  const [token,setToken]=React.useState(localStorage.getItem(TOKEN_KEY)||null);
+  return token
+    ?<Dashboard token={token}
+        onLogout={()=>{localStorage.removeItem(TOKEN_KEY);setToken(null);}}/>
+    :<LoginPage onLogin={t=>{localStorage.setItem(TOKEN_KEY,t);setToken(t);}}/>;
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
